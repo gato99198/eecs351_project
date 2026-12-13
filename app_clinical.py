@@ -8,13 +8,9 @@ from scipy.signal import convolve2d
 import matplotlib.pyplot as plt
 import streamlit as st
 
-# how to run the app:
-# & C:\Users\cat\anaconda3\python.exe -m streamlit run "C:\Users\cat\Desktop\PKG - RHUH-GBM-nii-v1\RHUH-GBM_nii_v1\app_clinical.py"
+st.set_page_config(page_title="MRI Signal Explorer", layout="wide")
 
-st.set_page_config(page_title="NeuroMRI Follow-Up & DSP Assistant", layout="wide")
-
-DEFAULT_DIR = Path(r"C:\Users\cat\Desktop\PKG - RHUH-GBM-nii-v1\RHUH-GBM_nii_v1")
-DATA_DIR = DEFAULT_DIR if DEFAULT_DIR.exists() else Path(__file__).resolve().parent
+DATA_DIR = Path(__file__).resolve().parent
 
 def save_upload_cached(uploaded_file):
     data = uploaded_file.getvalue()
@@ -167,22 +163,16 @@ def process_pair(followup_path, baseline_path=None, followup_seg_path=None, base
     return fix_arr, mov_pre, mov_post, fix_seg, mov_seg_reg, spacing, metrics
 
 
-#full_shot = st.checkbox("Unlock Full-Page Screenshot Mode", value=False)
-
-
-# ---------------------------------------------------------
 # Sidebar
-# ---------------------------------------------------------
-st.title("NeuroMRI Follow-Up & Signal Explorer")
+st.title("MRI Signal Explorer")
 st.warning(
-    "⚠️ **Educational & Signal-Processing Prototype Only — Not a Medical Device.** "
-    "Brightness differences can reflect contrast timing, postoperative fluid/swelling, or tissue change. "
-    "Always consult your radiologist or neuro-oncologist for scan interpretation."
+    "Educational MRI and signal-processing demo. Not for clinical use. "
+    "Brightness differences alone do not identify tissue changes."
 )
 
 with st.sidebar:
     st.header("1. View Mode")
-    audience = st.radio("Who is viewing?", ["Clinician / Technical View", "Patient-Friendly Summary"])
+    audience = st.radio("View", ["Technical view", "Simple view"])
 
     st.header("2. Choose Data Source")
     source_mode = st.radio("Input Source", ["Upload Your MRI (.nii / .nii.gz)","Load RHUH-GBM Cohort Patient Sample" ])
@@ -211,9 +201,17 @@ with st.sidebar:
         if patients:
             sel_p = st.selectbox("Patient ID", patients)
             patient_label = sel_p
-            mod = st.selectbox("Scan Modality", ["t1ce", "flair", "t1", "t2", "adc"])
             prior_choice = st.selectbox("Prior Scan to Compare", ["1 (Postop)", "0 (Preop)"])
             prior_v = prior_choice[0]
+            available_modalities = [
+                m for m in ("t1ce", "flair", "t1", "t2", "adc")
+                if any((DATA_DIR / sel_p / "2").glob(f"*_{m}.nii.gz"))
+                and any((DATA_DIR / sel_p / prior_v).glob(f"*_{m}.nii.gz"))
+            ]
+            if not available_modalities:
+                st.info("No matching MRI modality was found for these two visits.")
+                st.stop()
+            mod = st.selectbox("Scan Modality", available_modalities)
             prior_label = f"Postop (Visit 1, {mod.upper()})" if prior_v == "1" else f"Preop (Visit 0, {mod.upper()})"
             current_label = f"Recurrence (Visit 2, {mod.upper()})"
 
@@ -229,21 +227,6 @@ with st.sidebar:
     st.header("3. Display Controls")
     sigma = st.slider("Gentle Smoothing (Gaussian filtering) (σ px)", 0.0, 2.5, 0.0, step=0.5)
     show_overlay = st.checkbox("Show Region Outlines on Scans", value=True)
-
-    # if full_shot:
-    #     st.markdown(
-    #         """
-    #         <style>
-    #         html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"], section.main {
-    #             position: relative !important;
-    #             height: auto !important;
-    #             overflow: visible !important;
-    #         }
-    #         </style>
-    #         """,
-    #         unsafe_allow_html=True,
-    #     )
-
 
 
 if not fix_path:
@@ -274,21 +257,19 @@ else:
 
 hf_val = hf_energy_share(sl_fix_disp)
 
-# ---------------------------------------------------------
 # Automated Status Flags
-# ---------------------------------------------------------
-st.subheader(f"Automated Quality & Change Flags — {patient_label}")
+st.subheader(f"Image measurements — {patient_label}")
 f1, f2, f3 = st.columns(3)
 
 if metrics:
     dice_a = metrics["dice_after"]
     nl_a = metrics["nonlesion_after"]
     if dice_a >= 0.90 and nl_a >= 0.35:
-        f1.success(f"**Alignment: HIGH CONFIDENCE**\n\nBrain overlap {100*dice_a:.1f}% | Healthy-tissue match {nl_a:.2f}")
+        f1.success(f"**Alignment: thresholds met**\n\nBrain overlap {100*dice_a:.1f}% | Non-lesion NCC {nl_a:.2f}")
     elif dice_a >= 0.85 and nl_a >= 0.30:
-        f1.warning(f"**Alignment: MODERATE (Inspect Cavity)**\n\nBrain overlap {100*dice_a:.1f}% | Healthy-tissue match {nl_a:.2f}")
+        f1.warning(f"**Alignment: check overlap**\n\nBrain overlap {100*dice_a:.1f}% | Non-lesion NCC {nl_a:.2f}")
     else:
-        f1.error(f"**Alignment: MANUAL REVIEW FLAGGED**\n\nBrain overlap {100*dice_a:.1f}% | Non-lesion match {nl_a:.2f}")
+        f1.error(f"**Alignment: review suggested**\n\nBrain overlap {100*dice_a:.1f}% | Non-lesion match {nl_a:.2f}")
 else:
     f1.info("**Single-Scan Mode**\n\nUpload a prior scan to check alignment and changes over time.")
 
@@ -302,16 +283,16 @@ if fix_seg is not None:
         elif pct < -15.0:
             f2.success(f"**Mask Volume Reduced ({pct:+.1f}%)**\n\nPrior {btot:.1f} cm³ → Current {ftot:.1f} cm³")
         else:
-            f2.info(f"**Mask Volume Stable ({pct:+.1f}%)**\n\nPrior {btot:.1f} cm³ → Current {ftot:.1f} cm³")
+            f2.info(f"**Mask volume change below thresholds ({pct:+.1f}%)**\n\nPrior {btot:.1f} cm³ → Current {ftot:.1f} cm³")
     else:
         f2.info(f"**Measured Region Volume**\n\nTotal: {ftot:.1f} cm³ (Enhancing: {f_enh:.1f} cm³)")
 else:
     f2.info("**No Mask Uploaded**\n\nUpload a segmentation mask to measure sub-region volumes.")
 
 if hf_val > 0.08:
-    f3.warning(f"**Scan Sharpness: HIGH EDGE/NOISE ENERGY**\n\nHigh-freq share = {100*hf_val:.1f}% (Try σ = 1.0)")
+    f3.warning(f"**High-frequency share above 8%**\n\nHigh-freq share = {100*hf_val:.1f}% (Try σ = 1.0)")
 else:
-    f3.success(f"**Scan Sharpness: NORMAL RANGE**\n\nHigh-freq share = {100*hf_val:.2f}%")
+    f3.success(f"**High-frequency share at or below 8%**\n\nHigh-freq share = {100*hf_val:.2f}%")
 
 # Prepare clean masked difference colormap
 diff_cmap = copy.copy(plt.get_cmap("bwr"))
@@ -327,10 +308,8 @@ def draw_seg_contours(ax, seg_sl):
             ax.contour(seg_sl == 1, levels=[0.5], colors="red", linewidths=0.9, origin="lower")
 
 
-# ---------------------------------------------------------
 # Views
-# ---------------------------------------------------------
-if audience == "Patient-Friendly Summary":
+if audience == "Simple view":
     st.markdown("### Side-by-Side Comparison")
     if fix_seg is not None:
         st.write(
@@ -341,9 +320,9 @@ if audience == "Patient-Friendly Summary":
 
     if mov_post is not None:
         st.write(
-            "- **How to read the Visual Difference Map:** Both scans are lined up to the exact same slice. "
+            "- **How to read the Visual Difference Map:** Both images are shown on the same slice grid. "
             "**Warm/Red** means the **Current** scan is brighter there; **Blue** means the **Prior** scan was brighter there; "
-            "**White** means unchanged."
+            "**White** means little difference in normalized brightness."
         )
         fig, axes = plt.subplots(1, 3, figsize=(13.5, 4.5))
         axes[0].imshow(mov_post[z], cmap="gray", origin="lower")
@@ -377,7 +356,7 @@ if audience == "Patient-Friendly Summary":
     plt.close(fig)
 
 else:
-    st.markdown("### Clinician & DSP Technical View")
+    st.markdown("### Technical view")
     if mov_post is not None:
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Dice (Before → After)", f"{metrics['dice_after']:.3f}", f"{metrics['dice_after']-metrics['dice_before']:+.3f}")
